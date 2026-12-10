@@ -8,5 +8,9 @@ def load_data(path=DATA_PATH):
 
 
 def clean(df):
-    """Elimina filas sin Tenure y las columnas identificadoras."""
-    return df.dropna(subset=['Tenure']).drop(columns=DROP_COLS)
+    """Elimina las columnas identificadoras.
+
+    Los valores ausentes de Tenure no se borran: los imputa el pipeline
+    (ver features.build_preprocessor) con la mediana de entrenamiento.
+    """
+    return df.drop(columns=DROP_COLS)

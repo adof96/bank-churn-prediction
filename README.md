@@ -5,49 +5,88 @@ Beta Bank is losing customers month over month. Retaining an existing customer i
 cheaper than acquiring a new one, so the bank wants to know, in advance, which
 customers are likely to leave (churn) so retention efforts can be targeted at them.
 
+**Goal:** F1 ≥ 0.59 on a held-out test set, and report AUC-ROC alongside it.
+
 ## Data
 `datasets/Churn.csv` — 10,000 bank customers with:
 - Demographics: `Geography`, `Gender`, `Age`
 - Account info: `CreditScore`, `Tenure`, `Balance`, `NumOfProducts`, `HasCrCard`, `IsActiveMember`, `EstimatedSalary`
 - Target: `Exited` (1 = churned) — **20.4% positive class**, a moderate imbalance
 
-## Methods tried
-1. Preprocessing: dropped rows with missing `Tenure` and the identifier columns
-   (`RowNumber`, `CustomerId`, `Surname`), one-hot encoded categorical features,
-   and scaled numeric features with `StandardScaler` fitted on the training set only.
-2. Stratified train / validation / test split (60 / 20 / 20).
-3. Baseline `DecisionTreeClassifier` — used as a sanity check against a
-   constant-prediction baseline given the class imbalance.
-4. Class imbalance handling: `class_weight='balanced'`, and manual
-   upsampling/downsampling of the training set.
-5. Models compared on the validation set: decision tree (plain and balanced),
-   `LogisticRegression` and `RandomForestClassifier`, each trained on the original,
-   upsampled and downsampled training sets.
-6. Final model: `RandomForestClassifier(n_estimators=150, class_weight='balanced', min_samples_leaf=3)`
-   trained on the upsampled training set, evaluated once on the test set.
+![Class balance](Figuras/class_balance.png)
 
-## Result
-Test set metrics of the final model (target was F1 ≥ 0.59):
+## Methods
+1. **Preprocessing inside a scikit-learn `Pipeline`**: identifier columns
+   (`RowNumber`, `CustomerId`, `Surname`) are dropped; missing `Tenure` values
+   (9% of rows) are imputed with the median instead of being deleted; numeric
+   features are scaled and categorical features one-hot encoded with a
+   `ColumnTransformer`. Everything is fitted on the training set only.
+2. **Stratified train / validation / test split** (60 / 20 / 20).
+3. **Class imbalance — one strategy at a time.** Decision tree, logistic regression
+   and random forest were each compared with no correction, `class_weight='balanced'`,
+   upsampling and downsampling. Combining class weights *and* resampling corrects
+   the imbalance twice, so the strategies are kept separate.
+4. **Hyperparameter tuning** of the random forest with `GridSearchCV`
+   (5-fold stratified CV, `scoring='f1'`). Imbalance is handled with `class_weight`
+   here because upsampling before cross-validation puts copies of the same row in
+   different folds and inflates the score.
+5. **Decision threshold tuning**: the probability cut-off that maximizes F1 is
+   chosen on the validation set (0.59 instead of the default 0.50).
+6. The final model is evaluated **once** on the test set.
 
-| F1 | AUC-ROC | Recall | Precision |
-|---|---|---|---|
-| **0.635** | **0.855** | 0.650 | 0.621 |
+## Results
+Validation F1 of each model × imbalance strategy (threshold 0.5):
 
-ROC curve and class-balance plots are in [`Figuras/`](Figuras/).
+| Model | None | Class weight | Upsampling | Downsampling |
+|---|---|---|---|---|
+| Decision tree | 0.500 | 0.495 | 0.499 | 0.501 |
+| Logistic regression | 0.322 | 0.511 | 0.507 | 0.505 |
+| Random forest | 0.575 | **0.637** | 0.621 | 0.608 |
+
+Final model: `RandomForestClassifier(n_estimators=200, max_depth=8, min_samples_leaf=3,
+class_weight='balanced_subsample')`, threshold 0.59.
+
+**Test set metrics:**
+
+| F1 | AUC-ROC | Recall | Precision | Accuracy |
+|---|---|---|---|---|
+| **0.618** | **0.869** | 0.580 | 0.661 | 0.854 |
+
+**What this means for the bank:** of the 407 customers in the test set who
+churned, the model flags **236** in advance and misses 171, at the cost of 121
+false alarms (customers flagged who would have stayed). If a retention campaign is
+cheap, lowering the threshold catches more churners in exchange for more false alarms.
+
+The test F1 (0.618) is a bit lower than the validation F1 (0.644): the threshold
+was picked on 2,000 customers, so part of that gain is noise. That is exactly why
+it is chosen on validation and reported on test.
+
+| Confusion matrix | ROC curve |
+|---|---|
+| ![Confusion matrix](Figuras/confusion_matrix.png) | ![ROC curve](Figuras/roc_curve.png) |
+
+## Key insights
+![Feature importance](Figuras/feature_importance.png)
+
+- **Age** and **number of products** are by far the strongest churn signals.
+- **Balance** and whether the customer is an **active member** come next.
+- Accuracy is misleading here: a plain decision tree scores 0.789 accuracy,
+  *lower* than a model that always predicts "stays" (0.797).
 
 ## Project structure
 ```
 src/betabank/
-    config.py       # paths, random seed, columns, F1 goal
+    config.py       # paths, random seed, columns, CV grid, F1 goal
     data.py         # loading and cleaning
-    features.py     # one-hot encoding, train/valid/test split, scaling
+    features.py     # train/valid/test split and preprocessing (ColumnTransformer)
     sampling.py     # upsampling and downsampling
-    models.py       # candidate models
-    evaluation.py   # F1, AUC-ROC, recall, precision and model comparison
-    plots.py        # class balance and ROC curve
+    models.py       # candidate pipelines and GridSearchCV
+    evaluation.py   # metrics, model comparison, threshold tuning, business summary
+    plots.py        # class balance, ROC curve, confusion matrix, feature importance
 main.py               # full pipeline from the command line
-Proyecto_betabank.py  # step-by-step analysis (percent-format notebook)
+Proyecto_betabank.py  # step-by-step analysis (percent-format notebook, in Spanish)
 tests/                # pytest tests
+Figuras/              # figures generated by main.py
 ```
 
 ## How to run
@@ -57,7 +96,7 @@ venvpbb\Scripts\activate          # Windows (source venvpbb/bin/activate on Linu
 pip install -r requirements.txt
 pip install -e .
 
-python main.py   # compares models, evaluates the best one on test, saves Figuras/Roc_curve.png
+python main.py   # runs the whole pipeline (~1 min) and saves the figures in Figuras/
 pytest           # runs the tests
 ```
 `Proyecto_betabank.py` is a Jupytext "percent-format" script — open it in Jupyter or

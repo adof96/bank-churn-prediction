@@ -1,12 +1,11 @@
-import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from betabank.config import NUMERIC, RANDOM_STATE, TARGET, TEST_SIZE, VALID_SIZE
-
-
-def encode(df):
-    return pd.get_dummies(df, drop_first=True)
+from betabank.config import (CATEGORICAL, NUMERIC, RANDOM_STATE, TARGET,
+                             TEST_SIZE, VALID_SIZE)
 
 
 def split(df):
@@ -26,25 +25,24 @@ def split(df):
             target_train, target_valid, target_test)
 
 
-def scale(features_train, *others):
-    """Ajusta el escalador solo con train y lo aplica a todos los conjuntos."""
-    scaler = StandardScaler()
-    scaler.fit(features_train[NUMERIC])
+def build_preprocessor():
+    """Imputacion, escalado y one-hot encoding.
 
-    scaled = []
-    for features in (features_train, *others):
-        features = features.copy()
-        features[NUMERIC] = scaler.transform(features[NUMERIC])
-        scaled.append(features)
-    return scaled
-
-
-def prepare(df):
-    """Limpieza ya aplicada -> codificacion, division y escalado."""
-    (features_train, features_valid, features_test,
-     target_train, target_valid, target_test) = split(encode(df))
-    features_train, features_valid, features_test = scale(
-        features_train, features_valid, features_test
+    Va dentro del Pipeline del modelo, asi que todo se ajusta solo con los
+    datos de entrenamiento (sin fuga de informacion hacia valid / test).
+    """
+    numeric_transformer = Pipeline(steps=[
+        ('imputer', SimpleImputer(strategy='median')),
+        ('scaler', StandardScaler()),
+    ])
+    categorical_transformer = Pipeline(steps=[
+        ('imputer', SimpleImputer(strategy='most_frequent')),
+        ('onehot', OneHotEncoder(drop='first')),
+    ])
+    return ColumnTransformer(
+        transformers=[
+            ('num', numeric_transformer, NUMERIC),
+            ('cat', categorical_transformer, CATEGORICAL),
+        ],
+        verbose_feature_names_out=False,
     )
-    return (features_train, features_valid, features_test,
-            target_train, target_valid, target_test)
